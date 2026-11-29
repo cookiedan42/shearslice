@@ -81,7 +81,7 @@ class VoxelData {
   query_plane(z: number): Uint8Array;     // PNG bytes, fixed Z-index slice
   query_arr16(arr16: Uint16Array, z: number): Uint8Array; // PNG, per-column Z offset
   query_arr_geometry(points: PointXyz[], layerId: number): Uint8Array; // PNG, explicit world points
-  query_geometry(x: number, y: number, z: number, layerId: number): number | undefined;
+  query_geometry(x: number, y: number, z: number, layerId: number): number | NaN;
 }
 ```
 
@@ -108,7 +108,7 @@ class VoxelData {
   (see the gotcha below).
 - **`query_geometry(x, y, z, layerId)`** — a single scalar value at a
   world-coordinate point, no image encoding, no clamping/normalization (raw
-  variable units). Returns `undefined` if that voxel holds the variable's
+  variable units). Returns `NaN` if that voxel holds the variable's
   declared no-data value.
 
 **⚠️ `query_plane` and `query_arr16` only ever read variable id `0`**,
@@ -122,6 +122,41 @@ take an explicit `layerId`) for any variable other than `0`, or use
 
 PNG output is sized to the volume's actual x,y grid dimensions (from the
 layer's metadata), not a fixed resolution.
+
+### `LazyVoxelData` — fetch on demand, in memory only
+
+Same queries as `VoxelData`, but bundles are fetched lazily through a JS
+function you supply, so nothing has to be downloaded up front. Nothing is
+persisted: no `IndexedDB`, so it works where policy disallows it.
+
+```ts
+class LazyVoxelData {
+  constructor(
+    layerJson: string,
+    layerId: number,
+    fetch: (path: string) => Promise<ArrayBuffer | Uint8Array | null>,
+  );
+  get_corners(): Float64Array;
+  get_xy(): PointXy[];
+  query_plane(z: number): Promise<Uint8Array>;                          // PNG
+  query_arr16(arr16: Uint16Array, z: number): Promise<Uint8Array>;      // PNG
+  query_arr_geometry(points: PointXyz[], layerId: number): Promise<Uint8Array>; // PNG
+  query_geometry(x: number, y: number, z: number, layerId: number): Promise<number>;
+  clear(): void;
+}
+```
+
+- `fetch` receives the bin's path relative to the layer root, e.g.
+  `variables/0/0/bundles/0/0-0-0.bin`; add the base URL and any auth yourself.
+  Resolving to `null`/`undefined` means "no such bin".
+- Only the bundles a query touches are fetched, once each. They stay in memory
+  until you call `clear()`, so memory grows with the area you explore.
+- Every query method returns a promise, and it rejects with the error message if
+  a needed bundle can't be fetched.
+- Two queries running at the same time that need the same unfetched bundle can
+  each fetch it. `await` them one after another to avoid that.
+- `query_geometry` resolves to `NaN` for a point outside the extent or holding
+  the no-data value.
 
 ### `VoxelQuery` — memory-lean, per-point batch queries
 
@@ -178,6 +213,7 @@ Point queries make this explicit in their return type/value:
 |---|---|
 | `VoxelData.query_geometry` | returns `undefined` |
 | `VoxelQuery.query_bundle` | that point's entry in the result array is `NaN` |
+| `LazyVoxelData.query_geometry` | resolves to `NaN` |
 | `VoxelData.query_plane` / `query_arr16` / `query_arr_geometry` (PNG methods) | rendered as the bottom color of the variable's ramp (internally treated as `NaN` going into the color ramp, which clamps it) |
 
 A variable with no declared no-data value (older/simpler SLPKs) never

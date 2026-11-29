@@ -1,12 +1,14 @@
 use shearslice_core::{Layer, VoxelLayer};
 use wasm_bindgen::prelude::*;
 mod geom;
+pub use geom::{PointXy, PointXyz};
 mod voxeldata;
 pub use voxeldata::VoxelData;
-// mod bundle;
 mod cached_query;
+mod lazy_voxeldata;
 mod store;
 pub use cached_query::CachedVoxelQuery;
+pub use lazy_voxeldata::LazyVoxelData;
 pub use store::{IdbCache, JsFnStore};
 
 #[wasm_bindgen(start)]

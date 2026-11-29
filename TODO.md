@@ -5,5 +5,4 @@
 
 
 
-
-1. when out of extent, return None (NaN for wasm)
+1. range request for non-arcgis hosted dataset? 

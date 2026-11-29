@@ -1,11 +1,43 @@
 use crate::geom::{PointXy, PointXyz};
 use crate::get_keys;
 use js_sys::{Array, Uint8Array};
+use shearslice_core::VoxelLayer;
 use wasm_bindgen::prelude::*;
+
+/// The (x_len, y_len) shape of the volume's horizontal plane, as declared in the
+/// layer's metadata. Used to size rendered PNG slices instead of a fixed resolution.
+pub(crate) fn plane_dims(layer: &VoxelLayer) -> (u32, u32) {
+    let dims = layer.layer().volumes()[0].dimensions();
+    (dims[0].size() as u32, dims[1].size() as u32)
+}
+
+/// Normalise `data` to the first variable's stretch range and render it as a PNG.
+/// `None` (no-data) becomes `f32::NAN`, which the clamp turns into the bottom of the
+/// color ramp.
+pub(crate) fn render_png(layer: &VoxelLayer, data: &[Option<f32>]) -> Uint8Array {
+    let (x_len, y_len) = plane_dims(layer);
+    let style = &layer.layer().styles().variable_styles()[0];
+    let [s, e] = style.transfer_function().stretch_range();
+
+    let normalised: Vec<f32> = data
+        .iter()
+        .map(|v| v.unwrap_or(f32::NAN))
+        .map(|v| v.clamp(*s, *e))
+        .map(|v| (v - *s) / (*e - *s))
+        .collect();
+
+    let img_data = shearslice_core::to_png(
+        &normalised,
+        style.transfer_function().color_stops(),
+        y_len,
+        x_len,
+    );
+    Uint8Array::from(&img_data[..])
+}
 
 #[wasm_bindgen]
 pub struct VoxelData {
-    layer: shearslice_core::VoxelLayer,
+    layer: VoxelLayer,
     layer_id: usize,
 }
 
@@ -55,13 +87,6 @@ impl VoxelData {
 
         Self { layer, layer_id }
     }
-
-    /// The (x_len, y_len) shape of the volume's horizontal plane, as declared in the
-    /// layer's metadata. Used to size rendered PNG slices instead of a fixed resolution.
-    fn plane_dims(&self) -> (u32, u32) {
-        let dims = self.layer.layer().volumes()[0].dimensions();
-        (dims[0].size() as u32, dims[1].size() as u32)
-    }
 }
 
 #[wasm_bindgen]
@@ -72,29 +97,7 @@ impl VoxelData {
     /// into the bottom of the color ramp.
     pub fn query_plane(&self, z: i32) -> js_sys::Uint8Array {
         let data = self.layer.query_plane_cached(z, self.layer_id).unwrap();
-        let (x_len, y_len) = self.plane_dims();
-        let [s, e] = self.layer.layer().styles().variable_styles()[0]
-            .transfer_function()
-            .stretch_range();
-
-        // normalise data
-        let res1: Vec<f32> = data
-            .iter()
-            .map(|v| v.unwrap_or(f32::NAN))
-            .map(|v| v.clamp(*s, *e))
-            .map(|v| (v - *s) / (*e - *s))
-            .collect();
-
-        let img_data = shearslice_core::to_png(
-            &res1,
-            self.layer.layer().styles().variable_styles()[0]
-                .transfer_function()
-                .color_stops(),
-            y_len,
-            x_len,
-        );
-
-        js_sys::Uint8Array::from(&img_data[..])
+        render_png(&self.layer, &data)
     }
 
     /// Query the data at a given array of x,y,z indices
@@ -111,28 +114,7 @@ impl VoxelData {
                 self.layer_id,
             )
             .unwrap();
-        let (x_len, y_len) = self.plane_dims();
-        let [s, e] = self.layer.layer().styles().variable_styles()[0]
-            .transfer_function()
-            .stretch_range();
-
-        // normalise data
-        let res1: Vec<f32> = data
-            .iter()
-            .map(|v| v.unwrap_or(f32::NAN))
-            .map(|v| v.clamp(*s, *e))
-            .map(|v| (v - *s) / (*e - *s))
-            .collect();
-
-        let img_data = shearslice_core::to_png(
-            &res1,
-            self.layer.layer().styles().variable_styles()[0]
-                .transfer_function()
-                .color_stops(),
-            y_len,
-            x_len,
-        );
-        js_sys::Uint8Array::from(&img_data[..])
+        render_png(&self.layer, &data)
     }
 
     /// Query the data at a given array of x,y,z coordinates
@@ -149,28 +131,7 @@ impl VoxelData {
                     .flatten()
             })
             .collect::<Vec<_>>();
-        let (x_len, y_len) = self.plane_dims();
-        let [s, e] = self.layer.layer().styles().variable_styles()[0]
-            .transfer_function()
-            .stretch_range();
-
-        // normalise data
-        let res1: Vec<f32> = data
-            .iter()
-            .map(|v| v.unwrap_or(f32::NAN))
-            .map(|v| v.clamp(*s, *e))
-            .map(|v| (v - *s) / (*e - *s))
-            .collect();
-
-        let img_data = shearslice_core::to_png(
-            &res1,
-            self.layer.layer().styles().variable_styles()[0]
-                .transfer_function()
-                .color_stops(),
-            y_len,
-            x_len,
-        );
-        js_sys::Uint8Array::from(&img_data[..])
+        render_png(&self.layer, &data)
     }
 
     /// Query the data at a given x,y,z coordinate
